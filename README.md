@@ -63,9 +63,11 @@ Note the address it prints, for example `https://biovitals-skio-dashboard.<your-
 2. Create a version with:
    - **App URL:** the address from step 3.
    - **Embed app in Shopify admin:** on.
-   - **Access scopes:** `read_orders`, `read_all_orders`, `read_products`.
-3. If Shopify asks for **protected customer data** access, request access to customer data. The app needs only the customer ID, to link renewals to first orders. It stores no names, emails or addresses.
-4. Release the version, then install the app on the store.
+   - **Access scopes:** `read_orders`, `read_all_orders`, `read_products`, `read_customers`.
+3. Release the version, then install the app on the store (approve the permissions it asks for).
+4. Under **Settings → Access requests**:
+   - click **Enable bulk queries** (it lapses if no bulk query runs for 31 days; the daily sync keeps it active);
+   - under **Protected customer data access → Manage**, request the basic customer data access and leave Name, Email, Phone and Address unticked. The app needs only the customer ID, to link renewals to first orders. It stores no names, emails or addresses.
 5. Under the app's **Settings**, copy the **Client ID** and **Client secret**.
 
 ### 5. Finish the Worker

@@ -30,13 +30,13 @@ async function main() {
   const inst = await shopify.gql(env, token, '{ currentAppInstallation { accessScopes { handle } } }');
   const granted = inst.currentAppInstallation.accessScopes.map((s) => s.handle);
   log(`Shopify permissions granted to the app: ${granted.join(', ') || '(none)'}`);
-  const needed = ['read_orders', 'read_all_orders', 'read_products'];
-  const lacking = needed.filter((s) => !granted.includes(s) && !(s === 'read_orders' && granted.includes('write_orders')) && !(s === 'read_products' && granted.includes('write_products')));
+  const needed = ['read_orders', 'read_all_orders', 'read_products', 'read_customers'];
+  const lacking = needed.filter((s) => !granted.includes(s) && !(s === 'read_orders' && granted.includes('write_orders')) && !(s === 'read_products' && granted.includes('write_products')) && !(s === 'read_customers' && granted.includes('write_customers')));
   if (lacking.length) throw new Error(`The Shopify app is missing these permissions: ${lacking.join(', ')}. Add them in a new app version in the Dev Dashboard, release it, and approve the update in Shopify admin.`);
   const probe = (fields) => shopify.gql(env, token, `{ orders(first: 1, sortKey: CREATED_AT) { nodes { ${fields} } } }`);
   await probe('id name createdAt cancelledAt test tags lineItems(first: 1) { nodes { sku name quantity variant { id } originalUnitPriceSet { shopMoney { amount } } totalDiscountSet { shopMoney { amount } } } }');
   try { await probe('id customer { id }'); }
-  catch (e) { throw new Error(`Shopify won't share the customer on orders (needed to link renewals to first orders). In the Dev Dashboard, request Protected customer data access for the app. Details: ${e.message}`); }
+  catch (e) { throw new Error(`Shopify won't share the customer on orders (needed to link renewals to first orders). Check that the app has the read_customers scope and Protected customer data access (Dev Dashboard > Settings > Access requests). Details: ${e.message}`); }
   log('Permission check passed. Starting the full order export…');
   const bulkId = await shopify.startBulkOrders(env, token);
   let st;
