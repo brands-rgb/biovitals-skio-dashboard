@@ -24,7 +24,20 @@ async function main() {
   // ---- Shopify ----
   const token = await shopify.getToken(env);
   const tz = await shopify.shopTimezone(env, token);
-  log(`Store time zone: ${tz}. Starting the full order export…`);
+  log(`Store time zone: ${tz}.`);
+
+  // Preflight: name exactly what's missing before the bulk export (which only says ACCESS_DENIED).
+  const inst = await shopify.gql(env, token, '{ currentAppInstallation { accessScopes { handle } } }');
+  const granted = inst.currentAppInstallation.accessScopes.map((s) => s.handle);
+  log(`Shopify permissions granted to the app: ${granted.join(', ') || '(none)'}`);
+  const needed = ['read_orders', 'read_all_orders', 'read_products'];
+  const lacking = needed.filter((s) => !granted.includes(s) && !(s === 'read_orders' && granted.includes('write_orders')) && !(s === 'read_products' && granted.includes('write_products')));
+  if (lacking.length) throw new Error(`The Shopify app is missing these permissions: ${lacking.join(', ')}. Add them in a new app version in the Dev Dashboard, release it, and approve the update in Shopify admin.`);
+  const probe = (fields) => shopify.gql(env, token, `{ orders(first: 1, sortKey: CREATED_AT) { nodes { ${fields} } } }`);
+  await probe('id name createdAt cancelledAt test tags lineItems(first: 1) { nodes { sku name quantity variant { id } originalUnitPriceSet { shopMoney { amount } } totalDiscountSet { shopMoney { amount } } } }');
+  try { await probe('id customer { id }'); }
+  catch (e) { throw new Error(`Shopify won't share the customer on orders (needed to link renewals to first orders). In the Dev Dashboard, request Protected customer data access for the app. Details: ${e.message}`); }
+  log('Permission check passed. Starting the full order export…');
   const bulkId = await shopify.startBulkOrders(env, token);
   let st;
   for (let waited = 0; ; waited += 10) {
