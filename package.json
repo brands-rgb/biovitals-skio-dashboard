@@ -1,0 +1,18 @@
+{
+  "name": "biovitals-skio-dashboard",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:migrate": "wrangler d1 migrations apply biovitals_analytics --remote",
+    "test:parity": "node test/parity.mjs"
+  },
+  "devDependencies": {
+    "papaparse": "^5.4.1",
+    "wrangler": "^4.0.0"
+  },
+  "dependencies": {
+    "d3": "^7.9.0"
+  }
+}

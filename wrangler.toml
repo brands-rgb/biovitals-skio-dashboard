@@ -1,0 +1,29 @@
+name = "biovitals-skio-dashboard"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+# Hourly sync. Needs the Workers Paid plan (the free plan allows 10 ms of CPU per run).
+[triggers]
+crons = ["7 * * * *"]
+
+[limits]
+cpu_ms = 300000
+
+[[d1_databases]]
+binding = "DB"
+database_name = "biovitals_analytics"
+database_id = "REPLACE_WITH_DATABASE_ID"   # printed by: npx wrangler d1 create biovitals_analytics
+migrations_dir = "migrations"
+
+[vars]
+SHOP_DOMAIN = "REPLACE_WITH_STORE.myshopify.com"  # Shopify admin > Settings > Domains (the .myshopify.com one)
+SHOPIFY_CLIENT_ID = "REPLACE_WITH_CLIENT_ID"       # Dev Dashboard > your app > Settings (public, not a secret)
+
+# Secrets — set with `npx wrangler secret put NAME`, never written in this file:
+#   SHOPIFY_CLIENT_SECRET   Dev Dashboard > your app > Settings
+#   SKIO_API_TOKEN          Skio > API & Integrations > API
+
+[[rules]]
+type = "Text"
+globs = ["**/*.html", "**/d3.min.js"]
+fallthrough = true

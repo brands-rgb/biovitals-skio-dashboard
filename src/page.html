@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="shopify-api-key" content="__SHOPIFY_CLIENT_ID__">
+<script src="https://cdn.shopify.com/shopifycloud/app-bridge.js"></script>
+<script src="/d3.min.js"></script>
+<title>Product analytics</title>
+<style>
+  :root { --fg:#303030; --muted:#616161; --bg:#f1f1f1; --panel:#fff; --line:#e3e3e3; --ok:#0c7a43; --bad:#c70a24;
+    --c0:#2c6ecb; --c1:#1f9e8f; --c2:#e8823a; --c3:#8e5bd8; --c4:#9a9a9a; --radius:12px;
+    font-family: -apple-system, BlinkMacSystemFont, "San Francisco", "Segoe UI", Roboto, "Helvetica Neue", sans-serif; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-size:14px; font-feature-settings:'calt' 0; } /* keep the x in SKUs like coq10x3 from turning into × */
+  #main { display:flex; flex-direction:column; gap:24px; }
+  section > h2 { margin-bottom:8px; }
+  .bv { max-width:1400px; margin:0 auto; padding:20px; display:flex; flex-direction:column; gap:24px; }
+  h1 { font-size:24px; font-weight:600; margin:0; }
+  h2 { font-size:16px; font-weight:600; margin:0 0 4px; }
+  .muted { color:var(--muted); font-size:12px; }
+  .lede { margin:6px 0 0; max-width:62rem; line-height:1.5; }
+  .sub { margin:0 0 12px; color:var(--muted); font-size:12px; max-width:62rem; line-height:1.45; }
+  .row { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+  select, input, button { font:inherit; font-size:13px; }
+  select, input { padding:6px 8px; border:1px solid #c9c9c9; border-radius:8px; background:#fff; }
+  button { padding:6px 12px; border:1px solid #c9c9c9; border-radius:8px; background:#fff; cursor:pointer; }
+  button.primary { background:#303030; color:#fff; border-color:#303030; }
+  button:disabled { opacity:.5; cursor:default; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:12px; }
+  .card, .panel { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:16px; min-width:0; }
+  .card { display:flex; flex-direction:column; gap:4px; }
+  .label { font-size:12px; color:var(--muted); }
+  .value { font-size:24px; font-weight:600; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+  .note { font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .good { color:var(--ok); } .bad { color:var(--bad); }
+  .two { display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:16px; }
+  .chart { position:relative; min-height:260px; width:100%; }
+  .chart svg { display:block; width:100%; }
+  .chart .tick text { fill:var(--muted); font-size:11px; }
+  .chart .domain { stroke:#bdbdbd; }
+  .tip { position:absolute; pointer-events:none; background:#fff; border:1px solid var(--line); box-shadow:0 4px 12px rgba(0,0,0,.12); border-radius:8px; padding:8px 10px; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; z-index:2; }
+  .tip .tr { display:flex; justify-content:space-between; gap:14px; color:var(--muted); }
+  .legend { display:flex; flex-wrap:wrap; gap:14px; margin:0 0 8px; padding:0; list-style:none; font-size:12px; color:var(--muted); }
+  .legend li { display:flex; align-items:center; gap:6px; }
+  .sw { width:10px; height:10px; border-radius:2px; display:inline-block; }
+  .sw.line { height:2px; width:14px; }
+  .tw { overflow-x:auto; }
+  .scroll { max-height:480px; overflow:auto; }
+  table { border-collapse:collapse; width:100%; font-size:12px; font-variant-numeric:tabular-nums; }
+  th, td { padding:6px 8px; text-align:right; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { font-weight:600; color:var(--muted); position:sticky; top:0; background:var(--panel); z-index:1; }
+  th:first-child, td:first-child, .left { text-align:left; }
+  tr.partial td { color:var(--muted); }
+  details summary { cursor:pointer; font-weight:600; }
+  details ul { margin:8px 0 0; padding-left:1.2rem; display:flex; flex-direction:column; gap:6px; max-width:62rem; line-height:1.45; }
+  .banner { padding:10px 14px; border-radius:10px; background:#fff4e4; border:1px solid #f2d29b; }
+  .banner.err { background:#fde8ea; border-color:#f3b4bd; }
+  .empty { padding:24px; text-align:center; color:var(--muted); }
+</style>
+</head>
+<body>
+<div class="bv">
+  <header>
+    <h1>Product analytics</h1>
+    <p class="lede"><span id="lede"></span></p>
+    <p class="muted">Every SKU a product has ever used, including deleted ones, is combined into one product line, and multipacks are counted in bottles. <span id="asof"></span></p>
+    <div class="row" style="margin-top:10px">
+      <label class="label" for="product">Product</label>
+      <select id="product"></select>
+      <span style="flex:1"></span>
+      <span class="muted" id="syncinfo"></span>
+      <button id="syncbtn">Sync now</button>
+    </div>
+  </header>
+
+  <div id="banner"></div>
+
+  <section id="unmapped" hidden class="panel">
+    <h2>New SKUs to map</h2>
+    <p class="sub">These SKUs appeared in orders or subscriptions but don't match any product rule. Pick the product and how many bottles one unit stands for, or mark it as not a product. Their sales are left out until they're mapped.</p>
+    <div class="tw"><table>
+      <thead><tr><th>SKU</th><th class="left">Example line name</th><th>Units sold</th><th>Orders</th><th>On subscriptions</th><th>Last seen</th><th class="left">Map to</th><th>Bottles</th><th></th></tr></thead>
+      <tbody id="unmapped-body"></tbody>
+    </table></div>
+  </section>
+
+  <div id="main">
+  <section id="all-time">
+    <h2>All time</h2>
+    <div class="grid">
+      <div class="card"><span class="label">Net sales</span><span class="value" id="k-net">—</span></div>
+      <div class="card"><span class="label">Orders</span><span class="value" id="k-orders">—</span></div>
+      <div class="card"><span class="label">Bottles</span><span class="value" id="k-bottles">—</span></div>
+      <div class="card"><span class="label">Subscriptions started</span><span class="value" id="k-subs">—</span></div>
+      <div class="card"><span class="label">Average order count per subscription</span><span class="value" id="k-aoc">—</span></div>
+      <div class="card"><span class="label">Active subscriptions now</span><span class="value" id="k-active">—</span></div>
+    </div>
+  </section>
+
+  <section id="last-month">
+    <h2>Last full month: <span id="lm-month">—</span></h2>
+    <div class="grid">
+      <div class="card"><span class="label">Orders</span><span class="value" id="lm-orders">—</span><span class="note" id="lm-orders-chg"></span></div>
+      <div class="card"><span class="label">Net sales</span><span class="value" id="lm-net">—</span><span class="note" id="lm-net-chg"></span></div>
+      <div class="card"><span class="label">Active subscriptions at month end</span><span class="value" id="lm-active">—</span><span class="note" id="lm-active-chg"></span></div>
+      <div class="card"><span class="label">New subscriptions</span><span class="value" id="lm-new">—</span><span class="note" id="lm-cancel"></span></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Orders per month, by type</h2>
+    <p class="sub">A first order starts a subscription; renewals are the orders that follow. The current month is shown faded because it is not over yet.</p>
+    <ul class="legend"><li><span class="sw" style="background:var(--c0)"></span>Subscription first orders</li><li><span class="sw" style="background:var(--c1)"></span>Subscription renewals</li><li><span class="sw" style="background:var(--c2)"></span>One-time orders</li></ul>
+    <div class="chart" id="chart-orders" role="img" aria-label="Stacked bar chart of monthly orders by type"></div>
+  </section>
+
+  <div class="two">
+    <section class="panel">
+      <h2>Bottles per month, by SKU generation</h2>
+      <p class="sub">Sales on the older 645… SKUs are the history that Skio's product filter can no longer select once those products and variants are deleted from Shopify.</p>
+      <ul class="legend"><li><span class="sw" style="background:var(--c3)"></span>Older 645… SKUs</li><li><span class="sw" style="background:var(--c0)"></span>bio- SKUs</li><li><span class="sw" style="background:var(--c4)"></span>Other (bundles, placeholders, manual)</li></ul>
+      <div class="chart" id="chart-skus" role="img" aria-label="Stacked bar chart of bottles per month by SKU generation"></div>
+    </section>
+    <section class="panel">
+      <h2>Subscriptions per month</h2>
+      <p class="sub">Active at month end, plus subscriptions started and cancelled in the month.</p>
+      <ul class="legend"><li><span class="sw line" style="background:var(--c1)"></span>Active at month end</li><li><span class="sw" style="background:var(--c0)"></span>Started</li><li><span class="sw" style="background:var(--c2)"></span>Cancelled</li></ul>
+      <div class="chart" id="chart-subs" role="img" aria-label="Active subscriptions with monthly starts and cancellations"></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>Month over month</h2>
+    <p class="sub">Net sales are line prices less line discounts, before refunds, tax and shipping. Average order value is net sales divided by orders.</p>
+    <div class="tw scroll"><table>
+      <thead><tr><th>Month</th><th>Orders</th><th>Orders MoM</th><th>First orders</th><th>Renewals</th><th>One-time</th><th>Net sales</th><th>Net sales MoM</th><th>AOV</th><th>Bottles</th><th>Customers</th><th>Subs started</th><th>Subs cancelled</th><th>Active at month end</th></tr></thead>
+      <tbody id="t-mom"></tbody>
+    </table></div>
+  </section>
+
+  <section class="panel">
+    <h2>Subscription cohorts</h2>
+    <p class="sub">Each row is the subscriptions started in one month. M1–M12 show the share still not cancelled 1–12 months after each subscription started; a cell stays empty until at least half the cohort is that old. Average order count is how many orders each subscription has placed so far, so recent cohorts are still growing.</p>
+    <div class="tw scroll"><table>
+      <thead><tr><th>Started</th><th>Subscriptions</th><th>Avg order count</th><th>Est. LTV</th><th>Still active</th><th>M1</th><th>M2</th><th>M3</th><th>M4</th><th>M5</th><th>M6</th><th>M9</th><th>M12</th></tr></thead>
+      <tbody id="t-cohorts"></tbody>
+    </table></div>
+  </section>
+
+  <section class="panel">
+    <h2>Revenue cohorts</h2>
+    <p class="sub">Each row is the subscriptions whose first order with this product was placed in that month. Initial revenue is those first orders; recurring revenue is every later order they placed, also split by order number (2 = first renewal). Multiplier is recurring ÷ initial revenue, and AOC here is total ÷ initial revenue (1 + multiplier), as in Skio's cohort table. Revenue counts only this product's lines, net of line discounts, before refunds.</p>
+    <p class="muted" id="rc-note" hidden></p>
+    <div class="tw scroll"><table>
+      <thead><tr id="rc-head"></tr></thead>
+      <tbody id="t-rc"></tbody>
+    </table></div>
+  </section>
+
+  <section class="panel">
+    <h2>SKU master for this product</h2>
+    <p class="sub">Every SKU this product has been sold or subscribed under, with how many bottles one unit stands for.</p>
+    <div class="tw"><table>
+      <thead><tr><th>SKU</th><th>Bottles per unit</th><th class="left">Naming</th><th class="left">In Shopify</th><th>First order</th><th>Last order</th><th>Orders</th><th>Units</th><th>On Skio subscriptions now</th></tr></thead>
+      <tbody id="t-skus"></tbody>
+    </table></div>
+  </section>
+  </div>
+
+  <details class="panel" id="manual">
+    <summary>Manual SKU mappings</summary>
+    <div class="tw" style="margin-top:10px"><table>
+      <thead><tr><th>SKU</th><th class="left">Product</th><th>Bottles</th><th>Changed</th><th></th></tr></thead>
+      <tbody id="t-manual"></tbody>
+    </table></div>
+  </details>
+
+  <details class="panel">
+    <summary>How the numbers are worked out</summary>
+    <ul>
+      <li><b>Sources.</b> Shopify orders (all of them, synced every hour) and all Skio subscriptions, active and cancelled. Everything is stored in the app's own database, so deleting products in Shopify never removes history.</li>
+      <li><b>Product lines.</b> Each SKU is mapped to a product by its name, with the bio- prefix, the 645… product code and the xN pack size removed, so ashwagandha-645338715328x3, bio-ashwagandhax3 and bio-ashwagandha all count as Ashwagandha. SKUs no rule recognises are listed at the top for someone to map. Bottles = units × pack size.</li>
+      <li><b>Orders.</b> An order counts for a product in the month it was placed (store time zone) if it contains that product. Cancelled orders, Shopify test orders and orders tagged TEST or IGNORE are left out, and so are gifts, insert cards and shipping lines. The order type and order number come from the tags Skio puts on Shopify orders.</li>
+      <li><b>Subscriptions.</b> A subscription counts for a product if it contains it now. The app also records every change to a subscription's status and products from the day it starts syncing.</li>
+      <li><b>Active at month end.</b> Started by the end of the month and not cancelled by then. Subscriptions in failed payment count as active.</li>
+      <li><b>Average order count and estimated LTV.</b> Skio's completed orders per subscription (including the first), and completed orders × the subscription's current price for this product.</li>
+      <li><b>Revenue cohorts.</b> Each renewal is linked to the same customer's most recent first order of the same product placed before it.</li>
+      <li><b>Refunds.</b> Net sales are before refunds.</li>
+    </ul>
+  </details>
+</div>
+
+<script>
+(function () {
+  var COLORS = ['var(--c0)', 'var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)'];
+  var S = { all: null, product: null };
+  try { S.product = localStorage.getItem('bv-product'); } catch (e) {}
+  var int = d3.format(','), money = d3.format('$,.2f');
+  var parseM = d3.utcParse('%Y-%m'), fmtM = d3.utcFormat('%b %Y'), fmtMs = d3.utcFormat("%b '%y");
+  var monthLabel = function (m) { return fmtM(parseM(m)); };
+  var $ = function (id) { return document.getElementById(id); };
+  var set = function (id, text) { var el = $(id); if (el) el.textContent = text; };
+  var pct = function (v) { return v == null ? 'n/a' : (v > 0 ? '+' : '') + v.toFixed(1) + '%'; };
+
+  async function api(path, opts) {
+    opts = opts || {};
+    var token = '';
+    try { if (window.shopify && shopify.idToken) token = await shopify.idToken(); } catch (e) {}
+    var res = await fetch(path, Object.assign({}, opts, { headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' } }));
+    var body = await res.json().catch(function () { return {}; });
+    if (!res.ok) throw new Error(body.error || ('Request failed (' + res.status + ')'));
+    return body;
+  }
+
+  function banner(text, err) {
+    var b = $('banner'); b.replaceChildren();
+    if (!text) return;
+    var d = document.createElement('div'); d.className = 'banner' + (err ? ' err' : ''); d.textContent = text; b.appendChild(d);
+  }
+
+  async function load() {
+    try {
+      S.all = await api('/api/data');
+      render();
+    } catch (e) { banner(e.message, true); }
+  }
+
+  function rows(name) { var d = S.all && S.all.data[name]; return d ? d.filter(function (r) { return r.family === S.product; }) : []; }
+
+  // ---- month-over-month and last full month, worked out from the monthly rows ----
+  function momFor(monthly) {
+    var sorted = monthly.slice().sort(function (a, b) { return d3.ascending(a.month, b.month); });
+    var m = new Map();
+    sorted.forEach(function (r, i) {
+      var p = r.partial_month ? null : sorted[i - 1];
+      var f = function (a, b) { return p && b > 0 ? Math.round(((a - b) / b) * 1000) / 10 : null; };
+      m.set(r.month, { orders: p ? f(r.orders, p.orders) : null, net: p ? f(r.net_sales, p.net_sales) : null });
+    });
+    return m;
+  }
+  function latestFor(monthly) {
+    var sorted = monthly.slice().sort(function (a, b) { return d3.ascending(a.month, b.month); });
+    var full = sorted.filter(function (r) { return !r.partial_month; });
+    var cur = full[full.length - 1], prev = full[full.length - 2];
+    if (!cur) return null;
+    var f = function (a, b) { return b > 0 ? Math.round(((a - b) / b) * 1000) / 10 : null; };
+    var first = sorted.find(function (r) { return r.orders > 0; });
+    var bottles = d3.sum(sorted, function (r) { return r.bottles; }), older = d3.sum(sorted, function (r) { return r.bottles_older_sku; });
+    return { cur: cur, prev: prev, first: first ? first.month : null, olderShare: bottles > 0 ? Math.round(older / bottles * 1000) / 10 : null,
+      ordersChg: prev ? f(cur.orders, prev.orders) : null, netChg: prev ? f(cur.net_sales, prev.net_sales) : null, activeChg: prev ? f(cur.active_subs_end, prev.active_subs_end) : null };
+  }
+
+  function render() {
+    var a = S.all;
+    $('syncbtn').disabled = false;
+    var last = a.sync && a.sync[0];
+    set('syncinfo', last ? ('Last sync ' + new Date(last.started_at).toLocaleString() + (last.ok ? '' : ' (failed)')) : 'Not synced yet');
+    if (last && !last.ok && last.finished_at) banner('The last sync failed: ' + last.message, true);
+    else if (last && last.ok && /still exporting/.test(last.message || '')) banner(last.message + ' The dashboard fills in when it finishes, usually within the hour.');
+    else if (a.dev) banner('Local test mode: sign-in checks are switched off.');
+    else banner('');
+    set('asof', a.computed_at ? ('Figures as of ' + new Date(a.computed_at).toLocaleString() + '.') : '');
+
+    var fams = (a.data.families || []).slice().sort(function (x, y) { return y.net_sales - x.net_sales; });
+    if (!fams.length) { $('main').hidden = true; set('lede', 'No data yet. The first sync runs within the hour, or click Sync now.'); renderUnmapped(); renderManual(); return; }
+    $('main').hidden = false;
+    if (!S.product || !fams.some(function (f) { return f.family === S.product; })) S.product = fams.some(function (f) { return f.family === 'Ashwagandha'; }) ? 'Ashwagandha' : fams[0].family;
+    var sel = $('product');
+    sel.replaceChildren.apply(sel, fams.map(function (f) { return new Option(f.family, f.family); }));
+    sel.value = S.product;
+
+    var fam = fams.find(function (f) { return f.family === S.product; });
+    var monthly = rows('monthly'), L = latestFor(monthly);
+    set('k-net', money(fam.net_sales)); set('k-orders', int(fam.orders)); set('k-bottles', int(fam.bottles));
+    set('k-subs', int(fam.subscriptions)); set('k-aoc', (+fam.aoc).toFixed(2)); set('k-active', int(fam.active_now));
+    if (L) {
+      set('lede', S.product + '’s history runs back to ' + (L.first ? monthLabel(L.first) : '—') + ': ' + int(fam.orders) + ' orders and ' + money(fam.net_sales) +
+        ' in net sales, of which ' + (L.olderShare == null ? '—' : L.olderShare.toFixed(1) + '%') + ' of bottles were sold on older SKUs. In ' + monthLabel(L.cur.month) +
+        ', the product had ' + int(L.cur.orders) + ' orders' + (L.ordersChg == null ? '.' : ', ' + (L.ordersChg === 0 ? 'unchanged' : (L.ordersChg > 0 ? 'up ' : 'down ') + Math.abs(L.ordersChg).toFixed(1) + '%') + ' on ' + monthLabel(L.prev.month) + '.'));
+      set('lm-month', monthLabel(L.cur.month));
+      set('lm-orders', int(L.cur.orders)); chg('lm-orders-chg', L.ordersChg, L.prev);
+      set('lm-net', money(L.cur.net_sales)); chg('lm-net-chg', L.netChg, L.prev);
+      set('lm-active', int(L.cur.active_subs_end)); chg('lm-active-chg', L.activeChg, L.prev);
+      set('lm-new', int(L.cur.new_subs)); set('lm-cancel', int(L.cur.cancelled_subs) + ' cancelled in the same month');
+    }
+    drawAll();
+    renderMom(monthly); renderCohorts(); renderRevenue(fam); renderSkus(); renderUnmapped(); renderManual();
+  }
+  function chg(id, v, prev) {
+    var el = $(id); el.replaceChildren();
+    var s = document.createElement('span'); s.textContent = pct(v); if (v) s.className = v > 0 ? 'good' : 'bad';
+    el.append(s, ' vs ' + (prev ? monthLabel(prev.month) : 'previous month'));
+  }
+
+  // ---- charts ----
+  var H = 260;
+  function frame(el, data, yMax) {
+    el.replaceChildren();
+    var W = Math.max(280, el.clientWidth);
+    var svg = d3.select(el).append('svg').attr('height', H).attr('viewBox', '0 0 ' + W + ' ' + H);
+    var y = d3.scaleLinear().domain([0, yMax || 1]).nice().range([H - 26, 8]);
+    var gy = svg.append('g').call(d3.axisLeft(y).ticks(5).tickFormat(d3.format('~s')).tickSize(0));
+    var wTick = 0; gy.selectAll('text').each(function () { wTick = Math.max(wTick, this.getComputedTextLength()); });
+    var ml = Math.ceil(wTick) + 10, mr = 8;
+    gy.attr('transform', 'translate(' + ml + ',0)'); gy.select('.domain').remove();
+    svg.append('g').attr('transform', 'translate(' + ml + ',0)').call(d3.axisLeft(y).ticks(5).tickSize(-(W - ml - mr)).tickFormat(''))
+      .call(function (g) { g.select('.domain').remove(); }).selectAll('line').style('stroke', '#ececec');
+    var x = d3.scaleBand().domain(data.map(function (r) { return r.month; })).range([ml, W - mr]).padding(0.18);
+    var every = Math.max(1, Math.ceil(56 / x.step()));
+    svg.append('g').attr('transform', 'translate(0,' + (H - 26) + ')')
+      .call(d3.axisBottom(x).tickSize(0).tickPadding(8).tickValues(x.domain().filter(function (d, i) { return i % every === 0; })).tickFormat(function (m) { return fmtMs(parseM(m)); }));
+    var tip = d3.select(el).append('div').attr('class', 'tip').style('display', 'none');
+    return { svg: svg, x: x, y: y, tip: tip };
+  }
+  function showTip(el, tip, event, title, lines) {
+    var node = tip.node(); tip.style('display', null); node.replaceChildren();
+    var h = document.createElement('b'); h.textContent = title; node.appendChild(h);
+    lines.forEach(function (l) { var r = document.createElement('div'); r.className = 'tr'; var a = document.createElement('span'); a.textContent = l[0]; var b = document.createElement('span'); b.textContent = l[1]; r.append(a, b); node.appendChild(r); });
+    var p = d3.pointer(event, el), w = node.offsetWidth;
+    tip.style('left', Math.min(Math.max(0, p[0] + 12), el.clientWidth - w) + 'px').style('top', Math.max(0, p[1] - 60) + 'px');
+  }
+  var tag = function (r) { return monthLabel(r.month) + (r.partial_month ? ' (so far)' : ''); };
+  function stacked(id, keys, labels, colorIdx) {
+    var el = $(id), data = rows('monthly').sort(function (a, b) { return d3.ascending(a.month, b.month); });
+    if (!data.length) { el.replaceChildren(); return; }
+    var series = d3.stack().keys(keys)(data);
+    var f = frame(el, data, d3.max(data, function (r) { return d3.sum(keys, function (k) { return r[k]; }); }));
+    f.svg.append('g').selectAll('g').data(series).join('g').style('fill', function (s, i) { return COLORS[colorIdx[i]]; })
+      .selectAll('rect').data(function (s) { return s; }).join('rect')
+      .attr('x', function (d) { return f.x(d.data.month); }).attr('width', f.x.bandwidth())
+      .attr('y', function (d) { return f.y(d[1]); }).attr('height', function (d) { return Math.max(0, f.y(d[0]) - f.y(d[1])); })
+      .style('opacity', function (d) { return d.data.partial_month ? 0.45 : 1; });
+    f.svg.append('g').selectAll('rect').data(data).join('rect').attr('x', function (d) { return f.x(d.month); }).attr('width', f.x.step()).attr('y', 0).attr('height', H).style('fill', 'transparent')
+      .on('pointermove', function (event, d) { showTip(el, f.tip, event, tag(d), keys.map(function (k, i) { return [labels[i], int(d[k])]; }).concat([['Total', int(d3.sum(keys, function (k) { return d[k]; }))]])); })
+      .on('pointerleave', function () { f.tip.style('display', 'none'); });
+  }
+  function drawSubs() {
+    var el = $('chart-subs'), data = rows('monthly').sort(function (a, b) { return d3.ascending(a.month, b.month); });
+    if (!data.length) { el.replaceChildren(); return; }
+    var f = frame(el, data, d3.max(data, function (r) { return Math.max(r.active_subs_end, r.new_subs, r.cancelled_subs); }));
+    var bw = f.x.bandwidth() / 2;
+    f.svg.append('g').selectAll('rect').data(data).join('rect').attr('x', function (d) { return f.x(d.month); }).attr('width', bw)
+      .attr('y', function (d) { return f.y(d.new_subs); }).attr('height', function (d) { return f.y(0) - f.y(d.new_subs); }).style('fill', COLORS[0]).style('opacity', function (d) { return d.partial_month ? 0.45 : 1; });
+    f.svg.append('g').selectAll('rect').data(data).join('rect').attr('x', function (d) { return f.x(d.month) + bw; }).attr('width', bw)
+      .attr('y', function (d) { return f.y(d.cancelled_subs); }).attr('height', function (d) { return f.y(0) - f.y(d.cancelled_subs); }).style('fill', COLORS[2]).style('opacity', function (d) { return d.partial_month ? 0.45 : 1; });
+    f.svg.append('path').datum(data).attr('d', d3.line().x(function (d) { return f.x(d.month) + f.x.bandwidth() / 2; }).y(function (d) { return f.y(d.active_subs_end); }))
+      .style('fill', 'none').style('stroke', COLORS[1]).style('stroke-width', 2);
+    f.svg.append('g').selectAll('circle').data(data).join('circle').attr('cx', function (d) { return f.x(d.month) + f.x.bandwidth() / 2; }).attr('cy', function (d) { return f.y(d.active_subs_end); }).attr('r', 2.5).style('fill', COLORS[1]);
+    f.svg.append('g').selectAll('rect').data(data).join('rect').attr('x', function (d) { return f.x(d.month); }).attr('width', f.x.step()).attr('y', 0).attr('height', H).style('fill', 'transparent')
+      .on('pointermove', function (event, d) { showTip(el, f.tip, event, tag(d), [['Active at month end', int(d.active_subs_end)], ['Started', int(d.new_subs)], ['Cancelled', int(d.cancelled_subs)]]); })
+      .on('pointerleave', function () { f.tip.style('display', 'none'); });
+  }
+  function drawAll() {
+    stacked('chart-orders', ['sub_first_orders', 'sub_renewal_orders', 'one_time_orders'], ['First orders', 'Renewals', 'One-time'], [0, 1, 2]);
+    stacked('chart-skus', ['bottles_older_sku', 'bottles_bio_sku', 'bottles_other_sku'], ['Older 645… SKUs', 'bio- SKUs', 'Other'], [3, 0, 4]);
+    drawSubs();
+  }
+
+  // ---- tables ----
+  function td(text, cls) { var c = document.createElement('td'); c.textContent = text; if (cls) c.className = cls; return c; }
+  function renderMom(monthly) {
+    var tb = $('t-mom'); tb.replaceChildren();
+    var mom = momFor(monthly);
+    monthly.filter(function (r) { return r.orders > 0 || r.active_subs_end > 0 || r.new_subs > 0; }).sort(function (a, b) { return d3.descending(a.month, b.month); }).forEach(function (r) {
+      var tr = document.createElement('tr'); if (r.partial_month) tr.className = 'partial';
+      var m = mom.get(r.month) || {};
+      var oc = td(m.orders == null ? '' : pct(m.orders), m.orders ? (m.orders > 0 ? 'good' : 'bad') : '');
+      var nc = td(m.net == null ? '' : pct(m.net), m.net ? (m.net > 0 ? 'good' : 'bad') : '');
+      tr.append(td(tag(r)), td(int(r.orders)), oc, td(int(r.sub_first_orders)), td(int(r.sub_renewal_orders)), td(int(r.one_time_orders)),
+        td(money(r.net_sales)), nc, td(r.avg_order_value == null ? '' : money(r.avg_order_value)), td(int(r.bottles)), td(int(r.customers)),
+        td(int(r.new_subs)), td(int(r.cancelled_subs)), td(int(r.active_subs_end)));
+      tb.appendChild(tr);
+    });
+  }
+  function renderCohorts() {
+    var tb = $('t-cohorts'); tb.replaceChildren();
+    rows('cohorts').sort(function (a, b) { return d3.descending(a.cohort, b.cohort); }).forEach(function (r) {
+      var tr = document.createElement('tr');
+      tr.append(td(monthLabel(r.cohort)), td(int(r.subs)), td(r.aoc == null ? '' : (+r.aoc).toFixed(2)), td(r.ltv_est == null ? '' : money(r.ltv_est)), td(int(r.still_active)));
+      ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm9', 'm12'].forEach(function (k) {
+        var v = r[k], c = td(v == null ? '' : v + '%');
+        if (v != null) c.style.background = 'color-mix(in srgb, var(--c0) ' + Math.round(v * 0.45) + '%, transparent)';
+        tr.appendChild(c);
+      });
+      tb.appendChild(tr);
+    });
+  }
+  function renderRevenue(fam) {
+    var cols = S.all.data.order_columns || [];
+    var head = $('rc-head'); head.replaceChildren();
+    ['First order month', 'Orders', 'Initial revenue', 'Recurring revenue', 'Multiplier', 'AOC'].concat(cols.map(function (c) { return c === 'o13plus' ? '13+' : c.slice(1); }))
+      .forEach(function (t) { var th = document.createElement('th'); th.textContent = t; head.appendChild(th); });
+    var note = $('rc-note');
+    note.hidden = !fam.unlinked_renewals;
+    note.textContent = fam.unlinked_renewals ? (int(fam.unlinked_renewals) + ' renewal orders (' + money(fam.unlinked_revenue) + ") couldn't be matched to an earlier first order of this product, usually because the subscription started on another product, and aren't in the table.") : '';
+    var tb = $('t-rc'); tb.replaceChildren();
+    rows('revenue_cohorts').sort(function (a, b) { return d3.descending(a.cohort, b.cohort); }).forEach(function (r) {
+      var tr = document.createElement('tr');
+      tr.append(td(monthLabel(r.cohort)), td(int(r.first_orders)), td(money(r.initial_revenue)), td(money(r.recurring_revenue)),
+        td(r.multiplier == null ? '' : r.multiplier.toFixed(2)), td(r.aoc_revenue == null ? '' : r.aoc_revenue.toFixed(2)));
+      cols.forEach(function (k) { tr.appendChild(td(money(r[k] || 0))); });
+      tb.appendChild(tr);
+    });
+  }
+  function renderSkus() {
+    var tb = $('t-skus'); tb.replaceChildren();
+    rows('sku_master').sort(function (a, b) { return d3.ascending(a.bottles_per_unit, b.bottles_per_unit) || d3.ascending(a.sku, b.sku); }).forEach(function (r) {
+      var tr = document.createElement('tr');
+      var st = td(r.shopify_status, 'left' + (/^(Deleted|Not in)/.test(r.shopify_status) ? ' bad' : ''));
+      tr.append(td(r.sku), td(int(r.bottles_per_unit)), td(r.sku_naming || '', 'left'), st, td(r.first_order || '—'), td(r.last_order || '—'),
+        td(int(r.orders)), td(int(r.units)), td(int(r.on_skio_subscriptions_now)));
+      tb.appendChild(tr);
+    });
+  }
+
+  // ---- SKU mapping ----
+  function familySelect(value) {
+    var s = document.createElement('select');
+    s.appendChild(new Option('Choose…', ''));
+    (S.all.families || []).forEach(function (f) { s.appendChild(new Option(f, f)); });
+    s.appendChild(new Option('Not a product', '__none__'));
+    s.appendChild(new Option('New product…', '__new__'));
+    if (value) s.value = value;
+    return s;
+  }
+  function renderUnmapped() {
+    var list = (S.all.data.unmapped || []);
+    $('unmapped').hidden = !list.length;
+    var tb = $('unmapped-body'); tb.replaceChildren();
+    list.forEach(function (u) {
+      var tr = document.createElement('tr');
+      var sel = familySelect(''), bottles = document.createElement('input');
+      bottles.type = 'number'; bottles.min = '1'; bottles.max = '100'; bottles.value = (/x(\d+)$/i.exec(u.sku) || [0, 1])[1]; bottles.style.width = '64px';
+      var btn = document.createElement('button'); btn.textContent = 'Save'; btn.className = 'primary';
+      btn.onclick = async function () {
+        var fam = sel.value;
+        if (!fam) { sel.focus(); return; }
+        if (fam === '__new__') { fam = (prompt('Name of the new product') || '').trim(); if (!fam) return; }
+        btn.disabled = true;
+        try { await api('/api/sku-map', { method: 'POST', body: JSON.stringify({ sku: u.sku, family: fam === '__none__' ? null : fam, bottles: +bottles.value || 1 }) }); await load(); }
+        catch (e) { banner(e.message, true); btn.disabled = false; }
+      };
+      var c1 = document.createElement('td'); c1.className = 'left'; c1.appendChild(sel);
+      var c2 = document.createElement('td'); c2.appendChild(bottles);
+      var c3 = document.createElement('td'); c3.appendChild(btn);
+      tr.append(td(u.sku), td(u.example_name, 'left'), td(int(u.units)), td(int(u.orders)), td(int(u.on_subscriptions)), td(u.last_seen || '—'), c1, c2, c3);
+      tb.appendChild(tr);
+    });
+  }
+  function renderManual() {
+    var tb = $('t-manual'); tb.replaceChildren();
+    var list = S.all.manual_map || [];
+    if (!list.length) { var tr = document.createElement('tr'); var c = td('No manual mappings yet. The rules cover every SKU so far.', 'left'); c.colSpan = 5; tr.appendChild(c); tb.appendChild(tr); return; }
+    list.forEach(function (m) {
+      var tr = document.createElement('tr');
+      var btn = document.createElement('button'); btn.textContent = 'Remove';
+      btn.onclick = async function () { btn.disabled = true; try { await api('/api/sku-map/delete', { method: 'POST', body: JSON.stringify({ sku: m.sku }) }); await load(); } catch (e) { banner(e.message, true); } };
+      var c = document.createElement('td'); c.appendChild(btn);
+      tr.append(td(m.sku), td(m.family || 'Not a product', 'left'), td(m.family ? int(m.bottles) : ''), td((m.updated_at || '').slice(0, 10)), c);
+      tb.appendChild(tr);
+    });
+  }
+
+  $('product').addEventListener('change', function (e) { S.product = e.target.value; try { localStorage.setItem('bv-product', S.product); } catch (x) {} render(); });
+  $('syncbtn').addEventListener('click', async function () {
+    var b = $('syncbtn'); b.disabled = true; b.textContent = 'Syncing…';
+    try { var r = await api('/api/sync', { method: 'POST' }); if (r && r.ok === false) banner(r.error, true); }
+    catch (e) { banner(e.message, true); }
+    b.textContent = 'Sync now'; await load();
+  });
+  var resizeT; window.addEventListener('resize', function () { clearTimeout(resizeT); resizeT = setTimeout(function () { if (S.all && S.all.data.families && S.all.data.families.length) drawAll(); }, 150); });
+  load();
+})();
+</script>
+</body>
+</html>
