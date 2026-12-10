@@ -6,6 +6,7 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "db:migrate": "wrangler d1 migrations apply biovitals_analytics --remote",
+    "sync": "node scripts/sync.mjs",
     "test:parity": "node test/parity.mjs"
   },
   "devDependencies": {

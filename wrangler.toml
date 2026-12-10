@@ -2,12 +2,8 @@ name = "biovitals-skio-dashboard"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 
-# Hourly sync. Needs the Workers Paid plan (the free plan allows 10 ms of CPU per run).
-[triggers]
-crons = ["7 * * * *"]
-
-[limits]
-cpu_ms = 300000
+# Runs on the Workers free plan: this Worker only serves the page and saved data.
+# The daily sync runs in GitHub Actions (.github/workflows/sync.yml).
 
 [[d1_databases]]
 binding = "DB"
@@ -18,10 +14,10 @@ migrations_dir = "migrations"
 [vars]
 SHOP_DOMAIN = "REPLACE_WITH_STORE.myshopify.com"  # Shopify admin > Settings > Domains (the .myshopify.com one)
 SHOPIFY_CLIENT_ID = "REPLACE_WITH_CLIENT_ID"       # Dev Dashboard > your app > Settings (public, not a secret)
+GITHUB_ACTIONS_URL = "https://github.com/brands-rgb/biovitals-skio-dashboard/actions/workflows/sync.yml"
 
-# Secrets — set with `npx wrangler secret put NAME`, never written in this file:
-#   SHOPIFY_CLIENT_SECRET   Dev Dashboard > your app > Settings
-#   SKIO_API_TOKEN          Skio > API & Integrations > API
+# Secret — set with `npx wrangler secret put SHOPIFY_CLIENT_SECRET`, never written in this file.
+# (Used only to check that a request really comes from your Shopify admin.)
 
 [[rules]]
 type = "Text"

@@ -1,27 +1,20 @@
 // Shopify Admin API: access token (client credentials grant), orders and the live catalog.
 // The app must be created in the store's own Dev Dashboard so the client credentials
-// grant works (app and store in the same Shopify organization). Tokens last 24 hours.
+// grant works (app and store in the same Shopify organization). Tokens last 24 hours,
+// so the daily sync simply asks for a fresh one each run.
 
 export const API_VERSION = '2026-10';
 // Only for local tests against a mock server; production always talks to the store itself.
 const base = (env) => env.TEST_SHOPIFY_BASE || `https://${env.SHOP_DOMAIN}`;
 
-export async function getToken(env, db) {
-  const cached = await getState(db, 'shopify_token');
-  if (cached) {
-    const t = JSON.parse(cached);
-    if (t.expires_at > Date.now() + 5 * 60 * 1000) return t.access_token;
-  }
+export async function getToken(env) {
   const res = await fetch(`${base(env)}/admin/oauth/access_token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ grant_type: 'client_credentials', client_id: env.SHOPIFY_CLIENT_ID, client_secret: env.SHOPIFY_CLIENT_SECRET }),
   });
   if (!res.ok) throw new Error(`Shopify token request failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
-  const j = await res.json();
-  const expiresIn = (j.expires_in || 86399) * 1000;
-  await setState(db, 'shopify_token', JSON.stringify({ access_token: j.access_token, expires_at: Date.now() + expiresIn }));
-  return j.access_token;
+  return (await res.json()).access_token;
 }
 
 export async function gql(env, token, query, variables = {}) {
@@ -55,24 +48,9 @@ const LINE_FIELDS = `id sku name quantity variant { id }
   originalUnitPriceSet { shopMoney { amount } } totalDiscountSet { shopMoney { amount } }`;
 const ORDER_FIELDS = `id name createdAt updatedAt cancelledAt test tags customer { id }`;
 
-/** Orders changed since `sinceIso`, newest changes last. Yields normalised orders page by page. */
-export async function* ordersUpdatedSince(env, token, sinceIso) {
-  let cursor = null;
-  const q = `query($cursor: String, $q: String) {
-    orders(first: 20, after: $cursor, sortKey: UPDATED_AT, query: $q) {
-      pageInfo { hasNextPage endCursor }
-      nodes { ${ORDER_FIELDS} lineItems(first: 40) { pageInfo { hasNextPage } nodes { ${LINE_FIELDS} } } }
-    }
-  }`;
-  for (;;) {
-    const d = await gql(env, token, q, { cursor, q: `updated_at:>='${sinceIso}'` });
-    yield d.orders.nodes.map((o) => normaliseOrder(o, o.lineItems.nodes, o.lineItems.pageInfo.hasNextPage));
-    if (!d.orders.pageInfo.hasNextPage) break;
-    cursor = d.orders.pageInfo.endCursor;
-  }
-}
-
-// ---------- full history: one bulk operation (needs read_all_orders for orders older than 60 days) ----------
+// ---------- full history every run: one bulk operation (needs read_all_orders for orders older than 60 days) ----------
+// Shopify keeps the SKU and name on every order line even after a product or variant is deleted,
+// so re-reading the full history each run is both simple and deletion-proof.
 const BULK_QUERY = `{ orders { edges { node { ${ORDER_FIELDS} lineItems { edges { node { ${LINE_FIELDS} } } } } } } }`;
 
 export async function startBulkOrders(env, token) {
@@ -131,10 +109,3 @@ function normaliseOrder(o, lineNodes, truncated) {
 
 // ---------- small shared helpers ----------
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-export async function getState(db, key) {
-  const r = await db.prepare('SELECT value FROM state WHERE key = ?').bind(key).first();
-  return r ? r.value : null;
-}
-export async function setState(db, key, value) {
-  await db.prepare('INSERT INTO state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(key, value).run();
-}

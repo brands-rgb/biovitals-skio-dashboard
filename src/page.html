@@ -26,6 +26,7 @@
   button { padding:6px 12px; border:1px solid #c9c9c9; border-radius:8px; background:#fff; cursor:pointer; }
   button.primary { background:#303030; color:#fff; border-color:#303030; }
   button:disabled { opacity:.5; cursor:default; }
+  .btnlink { padding:6px 12px; border:1px solid #c9c9c9; border-radius:8px; background:#fff; color:var(--fg); text-decoration:none; font-size:13px; }
   .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:12px; }
   .card, .panel { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:16px; min-width:0; }
   .card { display:flex; flex-direction:column; gap:4px; }
@@ -69,7 +70,7 @@
       <select id="product"></select>
       <span style="flex:1"></span>
       <span class="muted" id="syncinfo"></span>
-      <button id="syncbtn">Sync now</button>
+      <a id="updatelink" class="btnlink" target="_blank" rel="noopener" hidden>Update now</a>
     </div>
   </header>
 
@@ -77,7 +78,7 @@
 
   <section id="unmapped" hidden class="panel">
     <h2>New SKUs to map</h2>
-    <p class="sub">These SKUs appeared in orders or subscriptions but don't match any product rule. Pick the product and how many bottles one unit stands for, or mark it as not a product. Their sales are left out until they're mapped.</p>
+    <p class="sub">These SKUs appeared in orders or subscriptions but don't match any product rule. Pick the product and how many bottles one unit stands for, or mark it as not a product. Their sales are left out until they're mapped; a mapping counts from the next daily update.</p>
     <div class="tw"><table>
       <thead><tr><th>SKU</th><th class="left">Example line name</th><th>Units sold</th><th>Orders</th><th>On subscriptions</th><th>Last seen</th><th class="left">Map to</th><th>Bottles</th><th></th></tr></thead>
       <tbody id="unmapped-body"></tbody>
@@ -178,10 +179,10 @@
   <details class="panel">
     <summary>How the numbers are worked out</summary>
     <ul>
-      <li><b>Sources.</b> Shopify orders (all of them, synced every hour) and all Skio subscriptions, active and cancelled. Everything is stored in the app's own database, so deleting products in Shopify never removes history.</li>
+      <li><b>Sources.</b> Every day the app reads all Shopify orders and all Skio subscriptions, active and cancelled, and recalculates. Shopify keeps the SKU and name on every past order even after a product is deleted, so deleting products never removes history.</li>
       <li><b>Product lines.</b> Each SKU is mapped to a product by its name, with the bio- prefix, the 645… product code and the xN pack size removed, so ashwagandha-645338715328x3, bio-ashwagandhax3 and bio-ashwagandha all count as Ashwagandha. SKUs no rule recognises are listed at the top for someone to map. Bottles = units × pack size.</li>
       <li><b>Orders.</b> An order counts for a product in the month it was placed (store time zone) if it contains that product. Cancelled orders, Shopify test orders and orders tagged TEST or IGNORE are left out, and so are gifts, insert cards and shipping lines. The order type and order number come from the tags Skio puts on Shopify orders.</li>
-      <li><b>Subscriptions.</b> A subscription counts for a product if it contains it now. The app also records every change to a subscription's status and products from the day it starts syncing.</li>
+      <li><b>Subscriptions.</b> A subscription counts for a product if it contains it now. The app also records every change to a subscription's status and products, from its first sync on.</li>
       <li><b>Active at month end.</b> Started by the end of the month and not cancelled by then. Subscriptions in failed payment count as active.</li>
       <li><b>Average order count and estimated LTV.</b> Skio's completed orders per subscription (including the first), and completed orders × the subscription's current price for this product.</li>
       <li><b>Revenue cohorts.</b> Each renewal is linked to the same customer's most recent first order of the same product placed before it.</li>
@@ -220,7 +221,8 @@
 
   async function load() {
     try {
-      S.all = await api('/api/data');
+      var r = await Promise.all([api('/api/dashboard'), api('/api/meta')]);
+      S.all = Object.assign({}, r[1], { computed_at: r[0].computed_at, data: r[0].data || {} });
       render();
     } catch (e) { banner(e.message, true); }
   }
@@ -252,17 +254,18 @@
 
   function render() {
     var a = S.all;
-    $('syncbtn').disabled = false;
     var last = a.sync && a.sync[0];
-    set('syncinfo', last ? ('Last sync ' + new Date(last.started_at).toLocaleString() + (last.ok ? '' : ' (failed)')) : 'Not synced yet');
-    if (last && !last.ok && last.finished_at) banner('The last sync failed: ' + last.message, true);
-    else if (last && last.ok && /still exporting/.test(last.message || '')) banner(last.message + ' The dashboard fills in when it finishes, usually within the hour.');
+    set('syncinfo', last ? ('Updates daily. Last update ' + new Date(last.started_at).toLocaleString() + (last.ok ? '' : ' (failed)')) : 'Not updated yet');
+    var link = $('updatelink');
+    if (a.repo_actions_url) { link.href = a.repo_actions_url; link.hidden = false; link.title = 'Opens GitHub: click "Run workflow" to update now (takes a few minutes)'; }
+    if (S.notice) { banner(S.notice); S.notice = null; }
+    else if (last && !last.ok) banner('The last update failed: ' + last.message, true);
     else if (a.dev) banner('Local test mode: sign-in checks are switched off.');
     else banner('');
     set('asof', a.computed_at ? ('Figures as of ' + new Date(a.computed_at).toLocaleString() + '.') : '');
 
     var fams = (a.data.families || []).slice().sort(function (x, y) { return y.net_sales - x.net_sales; });
-    if (!fams.length) { $('main').hidden = true; set('lede', 'No data yet. The first sync runs within the hour, or click Sync now.'); renderUnmapped(); renderManual(); return; }
+    if (!fams.length) { $('main').hidden = true; set('lede', 'No data yet. The first daily update hasn’t run: in GitHub, open Actions → Sync dashboard → Run workflow.'); renderUnmapped(); renderManual(); return; }
     $('main').hidden = false;
     if (!S.product || !fams.some(function (f) { return f.family === S.product; })) S.product = fams.some(function (f) { return f.family === 'Ashwagandha'; }) ? 'Ashwagandha' : fams[0].family;
     var sel = $('product');
@@ -424,7 +427,8 @@
     return s;
   }
   function renderUnmapped() {
-    var list = (S.all.data.unmapped || []);
+    var mapped = new Set((S.all.manual_map || []).map(function (m) { return m.sku; }));
+    var list = (S.all.data.unmapped || []).filter(function (u) { return !mapped.has(u.sku); });
     $('unmapped').hidden = !list.length;
     var tb = $('unmapped-body'); tb.replaceChildren();
     list.forEach(function (u) {
@@ -437,7 +441,8 @@
         if (!fam) { sel.focus(); return; }
         if (fam === '__new__') { fam = (prompt('Name of the new product') || '').trim(); if (!fam) return; }
         btn.disabled = true;
-        try { await api('/api/sku-map', { method: 'POST', body: JSON.stringify({ sku: u.sku, family: fam === '__none__' ? null : fam, bottles: +bottles.value || 1 }) }); await load(); }
+        try { await api('/api/sku-map', { method: 'POST', body: JSON.stringify({ sku: u.sku, family: fam === '__none__' ? null : fam, bottles: +bottles.value || 1 }) });
+          S.notice = 'Saved. ' + u.sku + ' counts from the next daily update.'; await load(); }
         catch (e) { banner(e.message, true); btn.disabled = false; }
       };
       var c1 = document.createElement('td'); c1.className = 'left'; c1.appendChild(sel);
@@ -454,7 +459,7 @@
     list.forEach(function (m) {
       var tr = document.createElement('tr');
       var btn = document.createElement('button'); btn.textContent = 'Remove';
-      btn.onclick = async function () { btn.disabled = true; try { await api('/api/sku-map/delete', { method: 'POST', body: JSON.stringify({ sku: m.sku }) }); await load(); } catch (e) { banner(e.message, true); } };
+      btn.onclick = async function () { btn.disabled = true; try { await api('/api/sku-map/delete', { method: 'POST', body: JSON.stringify({ sku: m.sku }) }); S.notice = 'Removed. The change applies from the next daily update.'; await load(); } catch (e) { banner(e.message, true); } };
       var c = document.createElement('td'); c.appendChild(btn);
       tr.append(td(m.sku), td(m.family || 'Not a product', 'left'), td(m.family ? int(m.bottles) : ''), td((m.updated_at || '').slice(0, 10)), c);
       tb.appendChild(tr);
@@ -462,12 +467,6 @@
   }
 
   $('product').addEventListener('change', function (e) { S.product = e.target.value; try { localStorage.setItem('bv-product', S.product); } catch (x) {} render(); });
-  $('syncbtn').addEventListener('click', async function () {
-    var b = $('syncbtn'); b.disabled = true; b.textContent = 'Syncing…';
-    try { var r = await api('/api/sync', { method: 'POST' }); if (r && r.ok === false) banner(r.error, true); }
-    catch (e) { banner(e.message, true); }
-    b.textContent = 'Sync now'; await load();
-  });
   var resizeT; window.addEventListener('resize', function () { clearTimeout(resizeT); resizeT = setTimeout(function () { if (S.all && S.all.data.families && S.all.data.families.length) drawAll(); }, 150); });
   load();
 })();

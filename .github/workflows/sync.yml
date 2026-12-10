@@ -1,0 +1,33 @@
+name: Sync dashboard
+
+on:
+  schedule:
+    - cron: '17 4 * * *'   # every day at 04:17 UTC (early morning in Europe and the US). Weekly instead: '17 4 * * 1'
+  workflow_dispatch:        # "Run workflow" button in the Actions tab, to update now
+
+concurrency:
+  group: sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Sync Shopify and Skio, recalculate, save
+        run: node scripts/sync.mjs
+        env:
+          SHOP_DOMAIN: ${{ vars.SHOP_DOMAIN }}
+          SHOPIFY_CLIENT_ID: ${{ vars.SHOPIFY_CLIENT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
+          SHOPIFY_CLIENT_SECRET: ${{ secrets.SHOPIFY_CLIENT_SECRET }}
+          SKIO_API_TOKEN: ${{ secrets.SKIO_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
