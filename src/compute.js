@@ -5,7 +5,7 @@ import { parseSku, isNotProduct } from './skumap.js';
 
 const EXCLUDE_TAG = /(?:^|,\s*)(?:test|ignore)(?:\s*,|$)/i;
 const ORDER_NO = /Subscription Order: (\d+)/;
-const MAXN = 12; // order numbers 2..12 get their own column, then a 13+ total, then 13..max
+// Revenue cohorts get one column per order number: 2, 3, 4 … up to the highest order number reached.
 
 // ---------- small helpers ----------
 // Python's round() rounds halves to even; match it so figures agree with the original build.
@@ -195,7 +195,7 @@ export function computeAll({ orders, subscriptions, now, periodEnd = now, overri
     (hit ? linked : unlinked).push(hit ? { ...r, cohort: hit.month } : r);
   }
   const topN = linked.reduce((m, r) => Math.max(m, r.orderNo), 0);
-  const ncols = [...range(2, MAXN).map((n) => `o${n}`), `o${MAXN + 1}plus`, ...range(MAXN + 1, topN).map((n) => `o${n}`)];
+  const ncols = range(2, Math.max(2, topN)).map((n) => `o${n}`);
   const rc = new Map();
   for (const [k, d] of groupBy(firsts, (r) => key(r.family, r.month))) {
     const [family, cohort] = k.split('\u0001');
@@ -208,8 +208,7 @@ export function computeAll({ orders, subscriptions, now, periodEnd = now, overri
   for (const r of linked) {
     const row = rc.get(key(r.family, r.cohort));
     row.recurring_revenue += r.net; row._ren.add(r.order);
-    row[r.orderNo <= MAXN ? `o${r.orderNo}` : `o${MAXN + 1}plus`] += r.net;
-    if (r.orderNo > MAXN) row[`o${r.orderNo}`] += r.net;
+    row[`o${r.orderNo}`] += r.net;
   }
   const revenue_cohorts = [...rc.values()].map((row) => {
     const { _ren, ...out } = row;

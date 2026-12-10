@@ -46,7 +46,7 @@ console.log(`time zone check: ${tzChecked - tzBad}/${tzChecked} order times matc
 
 // ---- compare with the reference JSON the original dashboard uses ----
 const KEYS = { monthly: ['family', 'month'], cohorts: ['family', 'cohort'], families: ['family'], revenue_cohorts: ['family', 'cohort'], sku_master: ['sku'] };
-const SKIP = { sku_master: ['shopify_status'] }; // came from the sales report; the app reads it from Shopify instead
+const SKIP = { sku_master: ['shopify_status'], revenue_cohorts: ['o13plus'] }; // shopify_status came from the sales report (the app reads it from Shopify); the 13+ total column was dropped
 let bad = 0;
 for (const [name, keys] of Object.entries(KEYS)) {
   const ref = JSON.parse(fs.readFileSync(path.join(refDir, `${name}.json`), 'utf8')).rows;
