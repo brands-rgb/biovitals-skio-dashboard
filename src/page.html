@@ -57,6 +57,7 @@
   .banner { padding:10px 14px; border-radius:10px; background:#fff4e4; border:1px solid #f2d29b; }
   .banner.err { background:#fde8ea; border-color:#f3b4bd; }
   .empty { padding:24px; text-align:center; color:var(--muted); }
+  [hidden] { display:none !important; }
 </style>
 </head>
 <body>
@@ -68,6 +69,16 @@
     <div class="row" style="margin-top:10px">
       <label class="label" for="product">Product</label>
       <select id="product"></select>
+      <label class="label" for="period" style="margin-left:8px">Period</label>
+      <select id="period">
+        <option value="12">Last 12 months</option>
+        <option value="24">Last 24 months</option>
+        <option value="ytd">This year</option>
+        <option value="lastyear">Last year</option>
+        <option value="all">All time</option>
+        <option value="custom">Custom…</option>
+      </select>
+      <span id="custom" class="row" hidden><select id="from" aria-label="From month"></select><span class="muted">to</span><select id="to" aria-label="To month"></select></span>
       <span style="flex:1"></span>
       <span class="muted" id="syncinfo"></span>
       <a id="updatelink" class="btnlink" target="_blank" rel="noopener" hidden>Update now</a>
@@ -87,7 +98,7 @@
 
   <div id="main">
   <section id="all-time">
-    <h2>All time</h2>
+    <h2 id="kpi-title">All time</h2>
     <div class="grid">
       <div class="card"><span class="label">Net sales</span><span class="value" id="k-net">—</span></div>
       <div class="card"><span class="label">Orders</span><span class="value" id="k-orders">—</span></div>
@@ -110,7 +121,7 @@
 
   <section class="panel">
     <h2>Orders per month, by type</h2>
-    <p class="sub">A first order starts a subscription; renewals are the orders that follow. The current month is shown faded because it is not over yet.</p>
+    <p class="sub">A first order starts a subscription; renewals are the orders that follow. The current month is shown faded because it is not over yet. Charts and tables below follow the period picked at the top and start at the product's first month of sales.</p>
     <ul class="legend"><li><span class="sw" style="background:var(--c0)"></span>Subscription first orders</li><li><span class="sw" style="background:var(--c1)"></span>Subscription renewals</li><li><span class="sw" style="background:var(--c2)"></span>One-time orders</li></ul>
     <div class="chart" id="chart-orders" role="img" aria-label="Stacked bar chart of monthly orders by type"></div>
   </section>
@@ -194,8 +205,8 @@
 <script>
 (function () {
   var COLORS = ['var(--c0)', 'var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)'];
-  var S = { all: null, product: null };
-  try { S.product = localStorage.getItem('bv-product'); } catch (e) {}
+  var S = { all: null, product: null, period: '12', from: null, to: null, range: null };
+  try { S.product = localStorage.getItem('bv-product'); S.period = localStorage.getItem('bv-period') || '12'; S.from = localStorage.getItem('bv-from'); S.to = localStorage.getItem('bv-to'); } catch (e) {}
   var int = d3.format(','), money = d3.format('$,.2f');
   var parseM = d3.utcParse('%Y-%m'), fmtM = d3.utcFormat('%b %Y'), fmtMs = d3.utcFormat("%b '%y");
   var monthLabel = function (m) { return fmtM(parseM(m)); };
@@ -228,6 +239,29 @@
   }
 
   function rows(name) { var d = S.all && S.all.data[name]; return d ? d.filter(function (r) { return r.family === S.product; }) : []; }
+
+  // ---- time period: each product starts at its first month with any activity ----
+  var addM = function (m, n) { var d = parseM(m); d.setUTCMonth(d.getUTCMonth() + n); return d3.utcFormat('%Y-%m')(d); };
+  var active = function (r) { return r.orders > 0 || r.new_subs > 0 || r.active_subs_end > 0 || r.cancelled_subs > 0; };
+  function productMonths() {
+    var all = rows('monthly').sort(function (a, b) { return d3.ascending(a.month, b.month); });
+    var i = all.findIndex(active);
+    return i < 0 ? [] : all.slice(i);
+  }
+  function computeRange(months) {
+    if (!months.length) return null;
+    var first = months[0].month, last = months[months.length - 1].month, from = first, to = last, label = 'All time';
+    if (S.period === '12' || S.period === '24') { from = addM(last, -(+S.period - 1)); label = 'Last ' + S.period + ' months'; }
+    else if (S.period === 'ytd') { from = last.slice(0, 4) + '-01'; label = 'This year'; }
+    else if (S.period === 'lastyear') { var y = String(+last.slice(0, 4) - 1); from = y + '-01'; to = y + '-12'; label = 'Last year (' + y + ')'; }
+    else if (S.period === 'custom') { from = S.from || first; to = S.to || last; if (from > to) { var t = from; from = to; to = t; } label = 'Selected period'; }
+    if (from < first) from = first;
+    if (to > last) to = last;
+    if (from > to) return { from: from, to: to, label: label, first: first, last: last, all: false, empty: true };
+    return { from: from, to: to, label: label, first: first, last: last, all: S.period === 'all' || (from <= first && to >= last && S.period !== 'lastyear') };
+  }
+  var inRange = function (m) { return S.range && m >= S.range.from && m <= S.range.to; };
+  function periodMonthly() { return productMonths().filter(function (r) { return inRange(r.month); }); }
 
   // ---- month-over-month and last full month, worked out from the monthly rows ----
   function momFor(monthly) {
@@ -273,9 +307,27 @@
     sel.value = S.product;
 
     var fam = fams.find(function (f) { return f.family === S.product; });
-    var monthly = rows('monthly'), L = latestFor(monthly);
-    set('k-net', money(fam.net_sales)); set('k-orders', int(fam.orders)); set('k-bottles', int(fam.bottles));
-    set('k-subs', int(fam.subscriptions)); set('k-aoc', (+fam.aoc).toFixed(2)); set('k-active', int(fam.active_now));
+    var months = productMonths(), monthly = rows('monthly'), L = latestFor(monthly);
+    S.range = computeRange(months);
+    $('period').value = S.period; $('custom').hidden = S.period !== 'custom';
+    var opts = months.map(function (r) { return new Option(monthLabel(r.month), r.month); });
+    var fs = $('from'), ts = $('to');
+    fs.replaceChildren.apply(fs, opts.map(function (o) { return o.cloneNode(true); })); ts.replaceChildren.apply(ts, opts);
+    if (S.range) { fs.value = S.range.from; ts.value = S.range.to; }
+    var pm = periodMonthly();
+    if (!S.range || S.range.all) {
+      set('kpi-title', 'All time' + (S.range ? ' (since ' + monthLabel(S.range.first) + ')' : ''));
+      set('k-net', money(fam.net_sales)); set('k-orders', int(fam.orders)); set('k-bottles', int(fam.bottles));
+      set('k-subs', int(fam.subscriptions)); set('k-aoc', (+fam.aoc).toFixed(2));
+    } else {
+      set('kpi-title', S.range.empty ? S.range.label + ': no sales of this product in this period' : S.range.label + ': ' + monthLabel(S.range.from) + (S.range.from === S.range.to ? '' : ' – ' + monthLabel(S.range.to)));
+      var sum = function (k) { return d3.sum(pm, function (r) { return r[k]; }); };
+      var coh = rows('cohorts').filter(function (r) { return inRange(r.cohort) && r.subs > 0 && r.aoc != null; });
+      var cs = d3.sum(coh, function (r) { return r.subs; });
+      set('k-net', money(sum('net_sales'))); set('k-orders', int(sum('orders'))); set('k-bottles', int(sum('bottles')));
+      set('k-subs', int(sum('new_subs'))); set('k-aoc', cs ? (d3.sum(coh, function (r) { return r.aoc * r.subs; }) / cs).toFixed(2) : '—');
+    }
+    set('k-active', int(fam.active_now));
     if (L) {
       set('lede', S.product + '’s history runs back to ' + (L.first ? monthLabel(L.first) : '—') + ': ' + int(fam.orders) + ' orders and ' + money(fam.net_sales) +
         ' in net sales, of which ' + (L.olderShare == null ? '—' : L.olderShare.toFixed(1) + '%') + ' of bottles were sold on older SKUs. In ' + monthLabel(L.cur.month) +
@@ -287,7 +339,7 @@
       set('lm-new', int(L.cur.new_subs)); set('lm-cancel', int(L.cur.cancelled_subs) + ' cancelled in the same month');
     }
     drawAll();
-    renderMom(monthly); renderCohorts(); renderRevenue(fam); renderSkus(); renderUnmapped(); renderManual();
+    renderMom(pm); renderCohorts(); renderRevenue(fam); renderSkus(); renderUnmapped(); renderManual();
   }
   function chg(id, v, prev) {
     var el = $(id); el.replaceChildren();
@@ -324,7 +376,7 @@
   }
   var tag = function (r) { return monthLabel(r.month) + (r.partial_month ? ' (so far)' : ''); };
   function stacked(id, keys, labels, colorIdx) {
-    var el = $(id), data = rows('monthly').sort(function (a, b) { return d3.ascending(a.month, b.month); });
+    var el = $(id), data = periodMonthly();
     if (!data.length) { el.replaceChildren(); return; }
     var series = d3.stack().keys(keys)(data);
     var f = frame(el, data, d3.max(data, function (r) { return d3.sum(keys, function (k) { return r[k]; }); }));
@@ -338,7 +390,7 @@
       .on('pointerleave', function () { f.tip.style('display', 'none'); });
   }
   function drawSubs() {
-    var el = $('chart-subs'), data = rows('monthly').sort(function (a, b) { return d3.ascending(a.month, b.month); });
+    var el = $('chart-subs'), data = periodMonthly();
     if (!data.length) { el.replaceChildren(); return; }
     var f = frame(el, data, d3.max(data, function (r) { return Math.max(r.active_subs_end, r.new_subs, r.cancelled_subs); }));
     var bw = f.x.bandwidth() / 2;
@@ -363,8 +415,8 @@
   function td(text, cls) { var c = document.createElement('td'); c.textContent = text; if (cls) c.className = cls; return c; }
   function renderMom(monthly) {
     var tb = $('t-mom'); tb.replaceChildren();
-    var mom = momFor(monthly);
-    monthly.filter(function (r) { return r.orders > 0 || r.active_subs_end > 0 || r.new_subs > 0; }).sort(function (a, b) { return d3.descending(a.month, b.month); }).forEach(function (r) {
+    var mom = momFor(productMonths());
+    monthly.sort(function (a, b) { return d3.descending(a.month, b.month); }).forEach(function (r) {
       var tr = document.createElement('tr'); if (r.partial_month) tr.className = 'partial';
       var m = mom.get(r.month) || {};
       var oc = td(m.orders == null ? '' : pct(m.orders), m.orders ? (m.orders > 0 ? 'good' : 'bad') : '');
@@ -377,7 +429,7 @@
   }
   function renderCohorts() {
     var tb = $('t-cohorts'); tb.replaceChildren();
-    rows('cohorts').sort(function (a, b) { return d3.descending(a.cohort, b.cohort); }).forEach(function (r) {
+    rows('cohorts').filter(function (r) { return r.subs > 0 && inRange(r.cohort); }).sort(function (a, b) { return d3.descending(a.cohort, b.cohort); }).forEach(function (r) {
       var tr = document.createElement('tr');
       tr.append(td(monthLabel(r.cohort)), td(int(r.subs)), td(r.aoc == null ? '' : (+r.aoc).toFixed(2)), td(r.ltv_est == null ? '' : money(r.ltv_est)), td(int(r.still_active)));
       ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm9', 'm12'].forEach(function (k) {
@@ -389,7 +441,10 @@
     });
   }
   function renderRevenue(fam) {
-    var cols = S.all.data.order_columns || [];
+    var rc = rows('revenue_cohorts').filter(function (r) { return r.first_orders > 0 && inRange(r.cohort); });
+    var cols = S.all.data.order_columns || [], lastUsed = 0;
+    cols.forEach(function (k, i) { if (rc.some(function (r) { return r[k]; })) lastUsed = i; });
+    cols = cols.slice(0, lastUsed + 1);
     var head = $('rc-head'); head.replaceChildren();
     ['First order month', 'Orders', 'Initial revenue', 'Recurring revenue', 'Multiplier', 'AOC'].concat(cols.map(function (c) { return c === 'o13plus' ? '13+' : c.slice(1); }))
       .forEach(function (t) { var th = document.createElement('th'); th.textContent = t; head.appendChild(th); });
@@ -397,7 +452,7 @@
     note.hidden = !fam.unlinked_renewals;
     note.textContent = fam.unlinked_renewals ? (int(fam.unlinked_renewals) + ' renewal orders (' + money(fam.unlinked_revenue) + ") couldn't be matched to an earlier first order of this product, usually because the subscription started on another product, and aren't in the table.") : '';
     var tb = $('t-rc'); tb.replaceChildren();
-    rows('revenue_cohorts').sort(function (a, b) { return d3.descending(a.cohort, b.cohort); }).forEach(function (r) {
+    rc.sort(function (a, b) { return d3.descending(a.cohort, b.cohort); }).forEach(function (r) {
       var tr = document.createElement('tr');
       tr.append(td(monthLabel(r.cohort)), td(int(r.first_orders)), td(money(r.initial_revenue)), td(money(r.recurring_revenue)),
         td(r.multiplier == null ? '' : r.multiplier.toFixed(2)), td(r.aoc_revenue == null ? '' : r.aoc_revenue.toFixed(2)));
@@ -467,6 +522,14 @@
   }
 
   $('product').addEventListener('change', function (e) { S.product = e.target.value; try { localStorage.setItem('bv-product', S.product); } catch (x) {} render(); });
+  function savePeriod() { try { localStorage.setItem('bv-period', S.period); if (S.from) localStorage.setItem('bv-from', S.from); if (S.to) localStorage.setItem('bv-to', S.to); } catch (x) {} }
+  $('period').addEventListener('change', function (e) {
+    S.period = e.target.value;
+    if (S.period === 'custom' && S.range) { S.from = S.range.from; S.to = S.range.to; }
+    savePeriod(); render();
+  });
+  $('from').addEventListener('change', function (e) { S.from = e.target.value; savePeriod(); render(); });
+  $('to').addEventListener('change', function (e) { S.to = e.target.value; savePeriod(); render(); });
   var resizeT; window.addEventListener('resize', function () { clearTimeout(resizeT); resizeT = setTimeout(function () { if (S.all && S.all.data.families && S.all.data.families.length) drawAll(); }, 150); });
   load();
 })();
